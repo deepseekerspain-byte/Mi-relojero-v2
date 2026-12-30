@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<!-- Protege la clave de Gemini. Si cambias el script, recalcula su sha256 aquí debajo o la app no arrancará. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0Pa1Td0JVXo1VEbQTiev6HN5FmjbnnDS92Kz24b/g5I='; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data: blob: https:; connect-src https://generativelanguage.googleapis.com data: blob:; frame-src 'self'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Mi relojero</title>
 <meta name="description" content="Cataloga tus relojes: ficha, precio, historial y mantenimiento. Los datos se guardan en tu dispositivo.">
@@ -159,6 +161,9 @@ footer strong{color:var(--ink)}
 .ai textarea{font-size:14px}
 .links{display:flex;gap:8px;flex-wrap:wrap}
 .links a{border:1px solid var(--line);border-radius:11px;padding:9px 13px;font-weight:700;text-decoration:none;font-size:13.5px}
+#g_key ol{padding-left:20px}#g_key li{margin:5px 0}
+#g_manual{margin-top:10px}
+#gsrc:empty{display:none}
 </style>
 </head>
 <body>
@@ -181,6 +186,21 @@ footer strong{color:var(--ink)}
     <button id="tab-add" role="tab" aria-selected="false">Añadir reloj</button>
   </nav>
   <p id="notice" class="card mut" hidden></p>
+
+  <details id="g_key" class="card">
+    <summary id="keysum">Configura tu clave de Gemini</summary>
+    <p class="mut">Con tu clave, la app identifica el reloj por la foto y rellena la ficha. Cada persona usa la suya y paga su propio consumo.</p>
+    <ol class="mut">
+      <li>Entra en <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> con tu cuenta de Google (hay que ser mayor de 18 años).</li>
+      <li>Pulsa <b>Create API key</b> y copia la clave.</li>
+      <li>Activa la facturación. Google exige claves de pago para usar apps como esta en Europa, y la búsqueda en internet la necesita. <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener">Ver precios</a>.</li>
+    </ol>
+    <div class="field"><label for="k_key">Tu clave</label><input id="k_key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pégala aquí"></div>
+    <div class="field"><label for="k_model">Modelo</label><select id="k_model"></select></div>
+    <div class="row"><button id="k_save" class="pri">Guardar y comprobar</button><button id="k_del" class="danger" hidden>Borrar clave</button></div>
+    <p id="k_msg" class="mut" role="status"></p>
+    <p class="mut">La clave se guarda solo en este navegador y se envía únicamente a Google, igual que las fotos que analices. No la pongas en un dispositivo compartido.</p>
+  </details>
 
   <section id="v-col">
     <div id="stats"></div>
@@ -240,14 +260,14 @@ footer strong{color:var(--ink)}
         </div>
         <div class="field"><label for="a_notas">Notas (caja, papeles, año, averías, correa cambiada…)</label><textarea id="a_notas" rows="2"></textarea></div>
       </details>
-      <div class="row"><button id="go" class="pri">Guardar y completar con IA</button></div>
+      <div class="row"><button id="go" class="pri">Identificar y crear ficha</button></div>
       <div class="row"><button id="manual" class="ghost small">Guardar sin IA</button></div>
       <p id="status" role="status" class="mut"></p>
     </div>
   </section>
 </main>
 
-<footer>Hecho por <strong>Álvaro Balade Fernández</strong><br>Tus datos se quedan en tu dispositivo.<br>Precios, datos y estado son orientativos. No sustituyen la revisión de un relojero ni certifican autenticidad.</footer>
+<footer>Hecho por <strong>Álvaro Balade Fernández</strong><br>Tu colección se guarda en tu dispositivo.<br>Precios, datos y estado son orientativos. No sustituyen la revisión de un relojero ni certifican autenticidad.</footer>
 </div>
 
 <div id="viewer" role="dialog" aria-modal="true" aria-label="Foto ampliada" hidden>
@@ -535,6 +555,8 @@ function detail(id, keep) {
   </div>
   <details class="card ai" id="g_ai" ${!keep && !w.ia ? "open" : ""}>
     <summary>${w.ia ? "Actualizar la ficha y el precio con IA" : "Completar la ficha con IA"}</summary>
+    <div class="row"><button id="ai_run" class="pri">Identificar con Gemini</button><button id="ai_stop" hidden>Detener</button></div>
+    <details id="g_manual"><summary>Sin clave: copiar y pegar en otra IA</summary>
     <ol>
       <li>Copia la petición${photos.length ? " o compártela junto con las fotos" : ""}.
         <div class="row"><button id="ai_copy" class="pri">Copiar la petición</button><button id="ai_share" hidden>Compartir con las fotos</button></div>
@@ -544,6 +566,7 @@ function detail(id, keep) {
         <textarea id="ai_in" rows="4" aria-label="Respuesta de la IA" placeholder='{ "marca": …'></textarea>
         <div class="row"><button id="ai_apply" class="pri">Rellenar la ficha</button></div></li>
     </ol>
+    </details>
     <p id="ai_msg" class="mut" role="status"></p>
   </details>
   <div class="prices">
@@ -617,7 +640,7 @@ function detail(id, keep) {
   </div>
 
   ${w.notas ? `<div class="card"><h3>Notas</h3><p>${esc(w.notas)}</p></div>` : ""}
-  ${[f.marca, f.modelo, f.referencia].some(Boolean) ? `<div class="card"><h3>Comprobar precios en internet</h3><p class="mut">Si ves un precio que te convence, añádelo como valoración a mano.</p><div class="links">${searchLinks(f)}</div></div>` : ""}
+  ${[f.marca, f.modelo, f.referencia].some(Boolean) ? `<div class="card"><h3>En internet ahora</h3><p class="mut">Búsqueda de Google en el momento, con tu clave. No se guarda: si un precio te convence, añádelo como valoración a mano.</p><button id="d_live" class="pri">Buscar precios y datos</button><p id="grounded"></p><ul id="gsrc"></ul><div id="gsug"></div><p class="mut">También puedes mirar tú en:</p><div class="links">${searchLinks(f)}</div></div>` : ""}
   ${src.length ? `<div class="card"><h3>Fuentes que citó la IA</h3><ul>${src.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.split("/")[2])}</a></li>`).join("")}</ul></div>` : ""}
   <div class="row"><button id="d_edit" class="pri">Editar ficha</button><button id="d_pdf">Exportar a PDF</button><button id="d_del" class="danger">Borrar reloj</button></div>`;
   for (const g of openGroups) if (g && $(g)) $(g).open = true;
@@ -673,12 +696,16 @@ function wireDetail(id) {
   $("ai_copy").onclick = () => copyPrompt(id);
   $("ai_share").onclick = () => sharePrompt(id);
   $("ai_apply").onclick = () => applyReply(id);
+  $("ai_run").onclick = () => identify(id);
+  $("ai_stop").onclick = () => running.get(id)?.ctl.abort();
+  if ($("d_live")) $("d_live").onclick = () => runLive(id);
+  paintRun(id);
   prepareShare(w);
   $("d_edit").onclick = () => edit(id);
   $("d_pdf").onclick = async () => { toast("Preparando el PDF…"); try { await save(`mi-relojero-${slug(nameOf(w))}.pdf`, await makePDF([find(id)], false), "application/pdf"); } catch (e) { console.warn(e); toast("No se ha podido crear el PDF."); } };
   $("d_del").onclick = e => confirmTap(e.currentTarget, async () => {
     try {
-      await BE.remove(id); remember(null);
+      running.get(id)?.ctl.abort(); await BE.remove(id); remember(null);
       for (const p of photos) await BE.delPhoto(p).catch(console.warn);
       watches = watches.filter(x => x.id !== id); toast("Reloj borrado"); goCollection();
     } catch (err) { console.warn(err); toast("No se ha podido borrar. Inténtalo de nuevo."); }
@@ -694,20 +721,77 @@ async function save(filename, data, mime) {
   catch (e) { console.warn(e); if (e?.code !== "declined") toast("Aquí no se puede descargar el archivo. Prueba desde el navegador."); }
 }
 
-/* ---------- IA: copiar la petición y pegar la respuesta ---------- */
+/* ---------- IA: Gemini con la clave de cada persona, o copiar y pegar ---------- */
 const SPEC_JSON = SPECS.map(([k]) => `"${k}":""`).join(",");
 const WAIT = "relojero-espera";
 const remember = id => { try { id ? localStorage.setItem(WAIT, id) : localStorage.removeItem(WAIT); } catch (e) {} };
-function promptFor(w) {
-  const f = w.ficha, known = {...w.manual, notas: w.notas};
-  for (const k of ["marca","modelo","referencia"]) if (f[k]) known[k] = f[k];
-  return `Eres un relojero tasador experto. Te adjunto fotos de UN MISMO reloj. Datos que ya se conocen (lo escrito por el dueño es correcto): ${JSON.stringify(known)}.
+const API = "https://generativelanguage.googleapis.com/v1beta/";
+const CFG = "relojero-gemini", MODEL = "gemini-3.8-flash";
+let config = {key: "", model: MODEL, models: []};
+const running = new Map();
+function loadConfig() { try { config = {...config, ...JSON.parse(localStorage.getItem(CFG) || "{}")}; } catch (e) {} }
+function saveConfig() { try { config.key ? localStorage.setItem(CFG, JSON.stringify(config)) : localStorage.removeItem(CFG); return true; } catch (e) { return false; } }
+function paintKey() {
+  $("keysum").textContent = config.key ? "Clave de Gemini guardada ✓" : "Configura tu clave de Gemini";
+  $("k_del").hidden = !config.key;
+  $("k_key").placeholder = config.key ? "Guardada. Pega otra para cambiarla" : "Pégala aquí";
+  $("k_model").innerHTML = [...new Set([config.model, MODEL, ...config.models])].map(m => `<option${m === config.model ? " selected" : ""}>${esc(m)}</option>`).join("");
+}
+function openKey() { const g = $("g_key"); g.open = true; g.scrollIntoView({block: "start"}); scrollBy(0, -70); }
+function aiError(e) {
+  if (e?.empty) return "Gemini no ha devuelto respuesta. Prueba otra vez o con otra foto.";
+  if (e?.name === "AbortError") return "Análisis detenido.";
+  if (!e?.status) return e instanceof TypeError ? "No se puede conectar con Google. Revisa la conexión." : "No se ha podido completar. Vuelve a intentarlo.";
+  const t = /api key not valid|api_key_invalid/i.test(e.detail) || e.status === 401 ? "Google no acepta la clave. Cópiala de nuevo desde AI Studio."
+    : e.status === 403 ? "La clave no tiene permiso para usar Gemini."
+    : e.status === 404 ? "Ese modelo ya no está disponible. Elige otro en la configuración de la clave."
+    : e.status === 429 ? "Has llegado al límite de tu clave. Espera un poco o revisa la facturación."
+    : e.status >= 500 ? "Google está saturado ahora mismo. Inténtalo en un momento."
+    : "Google ha rechazado la petición.";
+  return e.detail ? `${t} (${e.detail.slice(0, 160)})` : t;
+}
+async function google(path, {key, body, signal} = {}) {
+  const r = await fetch(API + path, {method: body ? "POST" : "GET", signal, body: body && JSON.stringify(body),
+    headers: {"x-goog-api-key": key || config.key, ...(body ? {"Content-Type": "application/json"} : {})}});
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw {status: r.status, detail: str(j.error?.message)}; }
+  return r.json();
+}
+async function generate(body, signal) {
+  const j = await google(`models/${encodeURIComponent(config.model)}:generateContent`, {body: {...body, store: false}, signal});
+  const c = j.candidates?.[0];
+  const text = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("").trim();
+  if (!text) throw {empty: true};
+  return {text, grounding: c.groundingMetadata};
+}
+async function checkKey() {
+  const key = $("k_key").value.trim() || config.key, say = t => $("k_msg").textContent = t;
+  if (!key) return say("Pega primero tu clave.");
+  if (!/^[\x21-\x7e]+$/.test(key)) return say("Eso no parece una clave. Cópiala entera, sin espacios.");
+  say("Comprobando…"); $("k_save").disabled = true;
+  try {
+    const j = await google("models?pageSize=1000", {key});
+    const models = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => str(m.name).replace(/^models\//, ""))
+      .filter(n => /^gemini-/.test(n) && !/tts|image|live|audio|embedding|robotics|computer|banana|omni/.test(n));
+    config.key = key; config.models = models;
+    if (models.length && !models.includes(config.model)) config.model = models.includes(MODEL) ? MODEL : models.find(n => /flash/.test(n)) || models[0];
+    const kept = saveConfig(); $("k_key").value = ""; paintKey();
+    say(kept ? "Clave correcta y guardada en este navegador." : "Clave correcta, pero este navegador no permite guardarla: tendrás que ponerla otra vez al volver.");
+  } catch (e) { console.warn(e); say(aiError(e)); }
+  finally { $("k_save").disabled = false; }
+}
+
+/* `paste` = petición para pegar en otro asistente; si no, es la que se envía a Gemini */
+function promptFor(w, paste = true) {
+  const known = {...w.manual, notas: w.notas}, maybe = {};
+  for (const k of ["marca","modelo","referencia"]) if (w.ficha[k] && !known[k]) maybe[k] = w.ficha[k];
+  return `Eres un relojero tasador experto. Te adjunto fotos de UN MISMO reloj. Lo escrito por el dueño (dalo por cierto): ${JSON.stringify(known)}.${Object.keys(maybe).length ? ` Identificación anterior, que puede estar equivocada: ${JSON.stringify(maybe)}.` : ""}
 1. Identifica marca, modelo y referencia más probable leyendo los textos de la esfera, la trasera y el cierre.
 2. Valora su estado SOLO por lo que se ve en las fotos. Si no hay fotos, pon "estado": null. Si algo hace dudar de la autenticidad, dilo en observaciones.
-3. Si puedes buscar en internet, consulta la web oficial del fabricante (especificaciones y PVP en España) y mercados de segunda mano para estimar lo que vale ESTE ejemplar. Si no puedes, usa solo lo que sepas con seguridad y dilo en mercado_nota.
+3. ${paste ? "Si puedes buscar en internet, consulta la web oficial del fabricante (especificaciones y PVP en España) y mercados de segunda mano para estimar lo que vale ESTE ejemplar. Si no puedes, usa solo lo que sepas con seguridad y dilo en mercado_nota."
+    : "No tienes internet en esta consulta: da el PVP en España y estima el precio de segunda mano de ESTE ejemplar solo con lo que sepas con seguridad. En mercado_nota explica en qué te basas y cómo influye el estado."}
 No inventes: deja "" (o 0 en los importes) lo que no sepas. Responde en español, medidas con unidades, precios en euros. En "correa" pon el tipo, en "material_correa" el material y en "ancho_asas" la anchura en mm. La nota va de 0 a 10.
-Responde SOLO con un bloque de código JSON con esta forma:
-{"es_reloj":true,"marca":"","modelo":"","referencia":"","confianza":"alta|media|baja","pvp":"","pvp_nota":"","mercado_min":0,"mercado_max":0,"mercado_nota":"","especificaciones":{${SPEC_JSON}},"estado":{"nota":0,"etiqueta":"Como nuevo|Muy bueno|Bueno|Regular|Malo","observaciones":["Cristal: …","Caja: …"],"no_visible":""},"fuentes":["https://…"]}`;
+Responde SOLO con ${paste ? "un bloque de código JSON" : "un JSON"} con esta forma:
+{"es_reloj":true,"marca":"","modelo":"","referencia":"","confianza":"alta|media|baja","pvp":"","pvp_nota":"","mercado_min":0,"mercado_max":0,"mercado_nota":"","especificaciones":{${SPEC_JSON}},"estado":{"nota":0,"etiqueta":"Como nuevo|Muy bueno|Bueno|Regular|Malo","observaciones":["Cristal: …","Caja: …"],"no_visible":""}${paste ? ',"fuentes":["https://…"]' : ""}}`;
 }
 function parseReply(text) {
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
@@ -745,7 +829,7 @@ function searchLinks(f) {
   return [["Google", `https://www.google.com/search?q=${q}+precio`], ["Chrono24", `https://www.chrono24.es/search/index.htm?query=${q}`], ["eBay", `https://www.ebay.es/sch/i.html?_nkw=${q}`]]
     .map(([t, u]) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`).join("");
 }
-function openAI() { const g = $("g_ai"); if (g) { g.open = true; g.scrollIntoView({block: "start"}); scrollBy(0, -70); } }
+function openAI() { const g = $("g_ai"); if (g) { g.open = true; if (!config.key) $("g_manual").open = true; g.scrollIntoView({block: "start"}); scrollBy(0, -70); } }
 function showPrompt(text) {
   const t = $("ai_prompt"); t.value = text; t.hidden = false; t.focus(); t.select();
   $("ai_msg").textContent = "No se ha podido copiar solo. Mantén pulsado el texto y cópialo.";
@@ -771,24 +855,86 @@ async function sharePrompt(id) {
   try { await navigator.share({files: shareFiles, text}); $("ai_msg").textContent = "Si en tu asistente solo aparecen las fotos, pega el texto: ya está copiado."; }
   catch (e) { if (e.name !== "AbortError") { console.warn(e); $("ai_msg").textContent = "No se ha podido compartir. Usa «Copiar la petición»."; } }
 }
+async function applyData(id, r, origen) {
+  if (r.es_reloj === false) return "La IA no ve un reloj en las fotos. Prueba con otra foto.";
+  const found = cleanFicha(r), estado = cleanEstado(r.estado);
+  if (!found.marca && !found.modelo && !found.mercado_min && !Object.values(found.especificaciones).some(Boolean)) return "La respuesta no trae datos del reloj.";
+  await change(id, x => {
+    const norm = s => str(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+    /* si ahora es otro reloj, los datos anteriores no valen */
+    const other = x.reident || (x.ia && x.ficha.modelo && found.modelo && norm(x.ficha.modelo) !== norm(found.modelo));
+    x.ficha = mergeFicha(other ? {marca: x.ficha.marca, modelo: x.ficha.modelo, referencia: x.ficha.referencia, especificaciones: {}} : x.ficha, found);
+    delete x.reident;
+    for (const [k, v] of Object.entries(x.manual || {})) if (SPECS.some(s => s[0] === k)) x.ficha.especificaciones[k] = v; else x.ficha[k] = v;
+    if (estado) x.estado = estado;
+    x.ia = true;
+    if (found.mercado_min) x.valoraciones = [...valuations(x), {fecha: today(), min: found.mercado_min, max: found.mercado_max, origen, nota: str(estado?.etiqueta)}];
+  }, "Ficha actualizada");
+  return "";
+}
 async function applyReply(id) {
   const text = $("ai_in").value.trim(), say = t => $("ai_msg").textContent = t;
   if (!text) return say("Pega primero la respuesta.");
   if (text.includes("Eres un relojero tasador")) return say("Eso es la petición. Copia la respuesta de tu asistente y pégala aquí.");
   const r = parseReply(text);
   if (!r) return say("No encuentro los datos. Copia la respuesta completa, desde { hasta }.");
-  if (r.es_reloj === false) return say("Tu asistente dice que no ve un reloj en las fotos. Prueba con otra foto.");
-  const found = cleanFicha(r), estado = cleanEstado(r.estado);
-  if (!found.marca && !found.modelo && !found.mercado_min && !Object.values(found.especificaciones).some(Boolean)) return say("La respuesta no trae datos del reloj.");
-  $("g_ai").open = false; remember(null);
-  await change(id, x => {
-    x.ficha = mergeFicha(x.ficha, found);
-    for (const [k, v] of Object.entries(x.manual || {})) if (SPECS.some(s => s[0] === k)) x.ficha.especificaciones[k] = v; else x.ficha[k] = v;
-    if (estado) x.estado = estado;
-    x.ia = true;
-    if (found.mercado_min) x.valoraciones = [...valuations(x), {fecha: today(), min: found.mercado_min, max: found.mercado_max, origen: "IA", nota: str(estado?.etiqueta)}];
-  }, "Ficha actualizada");
-  scrollTo(0, 0);
+  const problem = await applyData(id, r, "IA");
+  if (problem) return say(problem);
+  remember(null);
+  if (currentId === id && $("g_ai")) { $("g_ai").open = false; scrollTo(0, 0); }
+}
+async function storedImages(w) {
+  const blobs = [];
+  for (const p of photosOf(w).slice(0, 4)) { try { blobs.push(await photoBlob(p)); } catch (e) { console.warn(e); } }
+  if (!blobs.length && isImg(w.thumb)) blobs.push(await (await fetch(w.thumb)).blob());
+  return Promise.all(blobs.map(async b => ({inlineData: {mimeType: "image/jpeg", data: (await dataURL(await resize(b, 1600, .85))).split(",")[1]}})));
+}
+function paintRun(id) {
+  if (currentId !== id || !$("ai_run")) return;
+  const job = running.get(id);
+  $("ai_run").disabled = !!job; $("ai_stop").hidden = !job;
+  if (job) $("ai_msg").textContent = job.text; else if ($("ai_msg").textContent.startsWith("Mirando")) $("ai_msg").textContent = "";
+}
+async function identify(id) {
+  if (running.has(id) || !find(id)) return;
+  if (!config.key) { if ($("ai_msg")) $("ai_msg").textContent = "Pon tu clave de Gemini arriba y vuelve a pulsar, o usa copiar y pegar."; return openKey(); }
+  const job = {ctl: new AbortController(), text: "Mirando las fotos… puede tardar un minuto."};
+  running.set(id, job); paintRun(id);
+  let problem = "";
+  try {
+    const w = find(id);
+    const parts = [{text: promptFor(w, false)}, ...await storedImages(w)];
+    const {text} = await generate({contents: [{role: "user", parts}], generationConfig: {responseMimeType: "application/json"}}, job.ctl.signal);
+    const r = parseReply(text);
+    problem = r ? await applyData(id, r, "Gemini") : "La respuesta llegó incompleta. Vuelve a intentarlo.";
+  } catch (e) { console.warn(e); problem = job.ctl.signal.aborted ? "Análisis detenido." : aiError(e); }
+  running.delete(id); paintRun(id);
+  if (!find(id)) return;
+  const here = view === "det" && currentId === id;
+  if (problem) { if (here) { $("g_ai").open = true; $("ai_msg").textContent = problem; } else toast(problem); return; }
+  remember(null);
+  if (here) { $("g_ai").open = false; scrollTo(0, 0); runLive(id); }
+}
+/* Búsqueda de Google en el momento: se muestra, no se guarda (condiciones de Google) */
+async function runLive(id) {
+  const w = find(id), btn = $("d_live"); if (!w || !btn || currentId !== id) return;
+  const out = $("grounded"), list = $("gsrc"), sug = $("gsug");
+  if (!config.key) { out.textContent = "Pon tu clave de Gemini para buscar."; return openKey(); }
+  btn.disabled = true; out.textContent = "Buscando en internet…"; list.textContent = ""; sug.textContent = "";
+  try {
+    const f = w.ficha;
+    const {text, grounding} = await generate({contents: [{role: "user", parts: [{text: `Busca en internet este reloj: ${[f.marca, f.modelo, f.referencia].filter(Boolean).join(" ")}. Estado: ${w.estado?.etiqueta || "desconocido"}. Responde en español, breve, en texto plano sin Markdown, con: PVP oficial en España, precio actual de segunda mano, movimiento, diámetro, lug to lug, ancho de correa y materiales. Si no encuentras algo, dilo.`}]}], tools: [{google_search: {}}]});
+    if (!out.isConnected) return;
+    out.textContent = grounding ? text : "Aviso: esta respuesta no ha consultado internet.\n\n" + text;
+    for (const x of grounding?.groundingChunks || []) {
+      if (!/^https:\/\//.test(x.web?.uri || "")) continue;
+      const li = document.createElement("li"), a = document.createElement("a");
+      a.href = x.web.uri; a.target = "_blank"; a.rel = "noopener"; a.textContent = x.web.title || "Fuente"; li.append(a); list.append(li);
+    }
+    const html = grounding?.searchEntryPoint?.renderedContent;
+    if (html) { const i = document.createElement("iframe"); i.title = "Sugerencias de Google Search"; i.sandbox = "allow-popups allow-popups-to-escape-sandbox"; i.srcdoc = '<base target="_blank">' + html; sug.append(i); }
+  } catch (e) { console.warn(e); out.textContent = ([400, 403, 429].includes(e.status) ? "La búsqueda en internet necesita una clave con la facturación activada. " : "") + aiError(e); }
+  finally { btn.disabled = false; }
 }
 
 /* ---------- añadir ---------- */
@@ -824,7 +970,7 @@ async function addWatch(useAI) {
     await persist(w);
     resetAdd(); render(); detail(id);
     toast(fotos.length < list.length ? "No se han podido guardar todas las fotos. Vuelve a añadirlas desde «Editar ficha»." : "Reloj guardado");
-    if (useAI) { remember(id); openAI(); }
+    if (useAI) { remember(id); openAI(); if (config.key) identify(id); else $("ai_msg").textContent = "Pon tu clave de Gemini arriba y pulsa «Identificar con Gemini», o usa copiar y pegar."; }
   } catch (e) { console.warn(e); say("No se ha podido guardar. Puede que el dispositivo no tenga espacio libre."); }
   finally { $("go").disabled = $("manual").disabled = false; }
 }
@@ -886,6 +1032,7 @@ function edit(id) {
       const uploaded = await uploadAll(id, added), before = photosOf(latest);
       const photosChanged = added.length || kept.length !== before.length;
       const next = {...latest, ficha, manual, notas};
+      if (latest.ia && IDENT.some(([k]) => val[k] !== old(k))) next.reident = true;
       if (photosChanged) {
         next.fotos = [...kept, ...uploaded];
         const first = next.fotos[0] ? await photoBlob(next.fotos[0]).catch(() => null) : null;
@@ -1001,6 +1148,11 @@ function boot() {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
   $("go").onclick = () => addWatch(true);
   $("manual").onclick = () => addWatch(false);
+  loadConfig(); paintKey();
+  $("k_save").onclick = checkKey;
+  $("k_key").onkeydown = e => { if (e.key === "Enter") checkKey(); };
+  $("k_model").onchange = () => { config.model = $("k_model").value; saveConfig(); };
+  $("k_del").onclick = () => { config = {key: "", model: MODEL, models: []}; saveConfig(); paintKey(); $("k_msg").textContent = "Clave borrada de este navegador."; };
   $("vclose").onclick = closeViewer; $("vprev").onclick = () => step(-1); $("vnext").onclick = () => step(1);
   $("vimg").onclick = zoom; $("vzoom").onclick = () => zoom();
   addEventListener("keydown", e => { if ($("viewer").hidden) return; if (e.key === "Escape") closeViewer(); if (e.key === "ArrowLeft") step(-1); if (e.key === "ArrowRight") step(1); });
